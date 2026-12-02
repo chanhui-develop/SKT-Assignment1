@@ -20,7 +20,10 @@ assignment1
 |-script.js
 |-style.css
 |-README.md
-
+|-images-|
+         |-image1.png
+         |=image2.png
+         |-image3.png
 ## 실행 방법
 링크를 단순히 클릭하여 홈페이지에 들어갈 수 있습니다.
 
