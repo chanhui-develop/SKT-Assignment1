@@ -786,3 +786,63 @@ footer p{
     }
 
 }
+
+/* ========================= */
+/* Private Area */
+/* ========================= */
+
+#private {
+
+    scroll-margin-top: 100px;
+
+}
+
+.private-card {
+
+    background: #1e293b;
+    border: 1px solid #38bdf8;
+    border-radius: 20px;
+    padding: 40px;
+    text-align: center;
+
+}
+
+.private-card h3 {
+
+    color: #38bdf8;
+    margin-bottom: 20px;
+
+}
+
+.private-card p {
+
+    margin-bottom: 20px;
+
+}
+
+#private-status {
+
+    color: #fbbf24;
+    font-weight: 600;
+
+}
+
+.private-button {
+
+    padding: 15px 35px;
+    background: #38bdf8;
+    color: white;
+    border: none;
+    border-radius: 50px;
+    cursor: pointer;
+    font-size: 1rem;
+    transition: .3s;
+
+}
+
+.private-button:hover {
+
+    background: #0ea5e9;
+    transform: translateY(-3px);
+
+}

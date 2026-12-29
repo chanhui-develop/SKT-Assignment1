@@ -40,6 +40,7 @@
 
                 <li><a href="#github">Github</a></li>
 
+                <li><a href="#private">Private</a></li>
             </ul>
 
         </nav>
@@ -694,7 +695,48 @@
 </main>
 
 
+<!-- ========================= -->
+<!-- Private Area -->
+<!-- ========================= -->
 
+<section id="private" class="section">
+
+    <div class="container">
+
+        <h2>Private Area</h2>
+
+        <div class="private-card">
+
+            <h3>🔒 비공개 영역</h3>
+
+            <p>
+                이 영역은 패스키 인증을 완료한
+                사용자만 접근할 수 있습니다.
+            </p>
+
+            <p id="private-status" role="status">
+
+                현재 상태: 인증되지 않음
+
+            </p>
+
+            <button
+                id="private-access-button"
+                class="private-button"
+                type="button"
+            >
+
+                비공개 자료 열기
+
+            </button>
+
+            <div id="private-content"></div>
+
+        </div>
+
+    </div>
+
+</section>
 
 
 <!-- ========================= -->
@@ -728,7 +770,7 @@
 </footer>
 
 <script src="script.js"></script>
-
+<script src="js/private.js"></script>
 </body>
 
 </html>

@@ -4,10 +4,11 @@ require("dotenv").config();
 
 const app = express();
 const PORT = process.env.PORT || 3000;
+const privateRoutes = require("./routes/privateRoutes");
 
 // JSON 요청 처리
 app.use(express.json());
-
+app.use("/api/private", privateRoutes);
 // 정적 프론트엔드 파일 제공
 const frontendPath = path.join(__dirname, "../frontend");
 
