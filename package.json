@@ -1,0 +1,30 @@
+{
+  "name": "skt-assignment1",
+  "version": "1.0.0",
+  "description": "나만의 이야기를 소개하는 홈페이지 구축하는 과제입니다.\r 나의 한줄 소개와 장점, 경험, 진로 분야 등이 포함되어 있습니다.",
+  "main": "index.js",
+  "directories": {
+    "doc": "docs"
+  },
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "start": "node backend/app.js",
+    "dev": "node --watch backend/app.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/chanhui-develop/SKT-Assignment1.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/chanhui-develop/SKT-Assignment1/issues"
+  },
+  "homepage": "https://github.com/chanhui-develop/SKT-Assignment1#readme",
+  "dependencies": {
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0"
+  }
+}
