@@ -1,32 +1,120 @@
 const express = require("express");
-const path = require("path");
+const path = require("node:path");
+
 require("dotenv").config();
 
-const app = express();
-const PORT = process.env.PORT || 3000;
+// =========================
+// Configuration
+// =========================
+
+const sessionMiddleware = require("./config/session");
+
+const webauthnConfig = require("./config/webauthn");
+
+const initDatabase = require("./database/initDatabase");
+
 const privateRoutes = require("./routes/privateRoutes");
 
-// JSON 요청 처리
+const passkeyRoutes = require("./routes/passkeyRoutes");
+
+// =========================
+// Express
+// =========================
+
+const app = express();
+
+const PORT = process.env.PORT || 3000;
+
+// =========================
+// Database
+// =========================
+
+initDatabase();
+
+// =========================
+// Middleware
+// =========================
+
 app.use(express.json());
+
+app.use(sessionMiddleware);
+
+// =========================
+// Routes
+// =========================
+
 app.use("/api/private", privateRoutes);
-// 정적 프론트엔드 파일 제공
-const frontendPath = path.join(__dirname, "../frontend");
+
+app.use("/api/passkeys", passkeyRoutes);
+
+// =========================
+// Static Files
+// =========================
+
+const frontendPath = path.join(
+    __dirname,
+    "../frontend"
+);
 
 app.use(express.static(frontendPath));
 
-// 서버 상태 확인 API
+// =========================
+// Health Check
+// =========================
+
 app.get("/api/health", (req, res) => {
 
     res.status(200).json({
+
         success: true,
+
         message: "Server is running."
+
     });
 
 });
 
-// 서버 실행
+// =========================
+// Session Test - Development Only
+// =========================
+
+if (process.env.NODE_ENV === "development") {
+
+    app.get("/api/test/session", (req, res) => {
+
+        req.session.visitCount =
+            (req.session.visitCount || 0) + 1;
+
+        res.set("Cache-Control", "no-store");
+
+        res.status(200).json({
+
+            success: true,
+
+            visitCount: req.session.visitCount
+
+        });
+
+    });
+
+}
+
+// =========================
+// Server Start
+// =========================
+
 app.listen(PORT, () => {
 
-    console.log(`Server running at http://localhost:${PORT}`);
+    console.log(
+        `Server running at http://localhost:${PORT}`
+    );
+
+    console.log("Session middleware initialized.");
+
+    console.log("WebAuthn configuration loaded.");
+
+    console.log("RP ID:", webauthnConfig.rpID);
+
+    console.log("Origin:", webauthnConfig.origin);
 
 });
