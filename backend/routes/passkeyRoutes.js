@@ -2,7 +2,8 @@ const express = require("express");
 const { randomBytes } = require("node:crypto");
 
 const {
-    generateRegistrationOptions
+    generateRegistrationOptions,
+    verifyRegistrationResponse
 } = require("@simplewebauthn/server");
 
 const db = require("../config/database");
@@ -10,11 +11,12 @@ const db = require("../config/database");
 const {
     rpName,
     rpID,
+    origin,
     challengeTimeout
 } = require("../config/webauthn");
 
 const router = express.Router();
-
+const consumedChallenges = new Set();
 /**
  * POST /api/passkeys/register/options
  * 패스키 등록용 챌린지 발급
@@ -145,4 +147,399 @@ router.post("/register/options", async (req, res) => {
 
 });
 
+/**
+ * POST /api/passkeys/register/verify
+ * 패스키 등록 응답 검증 및 DB 저장
+ */
+router.post("/register/verify", async (req, res) => {
+
+    try {
+
+        // =========================
+        // 1. Session Data
+        // =========================
+
+        const expectedChallenge =
+            req.session.registrationChallenge;
+
+        const expiresAt =
+            req.session.registrationExpiresAt;
+
+        const pendingUser =
+            req.session.registrationUser;
+
+        if (
+            !expectedChallenge ||
+            !pendingUser ||
+            !Number.isFinite(expiresAt)
+        ) {
+
+            return res.status(400).json({
+                success: false,
+                message: "Registration challenge not found"
+            });
+
+        }
+
+        // =========================
+        // 2. Challenge Validation
+        // =========================
+
+        delete req.session.registrationChallenge;
+        delete req.session.registrationExpiresAt;
+        delete req.session.registrationUser;
+
+        if (
+            Date.now() >= expiresAt ||
+            consumedChallenges.has(expectedChallenge)
+        ) {
+
+            return res.status(400).json({
+                success: false,
+                message: "Challenge expired or already used"
+            });
+
+        }
+
+        consumedChallenges.add(expectedChallenge);
+
+        setTimeout(() => {
+            consumedChallenges.delete(expectedChallenge);
+        }, expiresAt - Date.now()).unref();
+
+        await new Promise((resolve, reject) => {
+
+            req.session.save(error => {
+                if (error) reject(error);
+                else resolve();
+            });
+
+        });
+
+        // =========================
+        // 3. Registration Response
+        // =========================
+
+        const {
+            credential: registrationResponse,
+            deviceName = "My Passkey"
+        } = req.body || {};
+
+        if (
+            !registrationResponse ||
+            typeof registrationResponse !== "object" ||
+            typeof deviceName !== "string" ||
+            !deviceName.trim() ||
+            deviceName.length > 64
+        ) {
+
+            return res.status(400).json({
+                success: false,
+                message: "Invalid registration response"
+            });
+
+        }
+
+        // =========================
+        // 4. WebAuthn Verification
+        // =========================
+
+        let verification;
+
+        try {
+
+            verification =
+                await verifyRegistrationResponse({
+
+                    response: registrationResponse,
+
+                    expectedChallenge,
+
+                    expectedOrigin: origin,
+
+                    expectedRPID: rpID,
+
+                    requireUserVerification: true
+
+                });
+
+        } catch (error) {
+
+            console.error(error);
+
+            return res.status(400).json({
+
+                success: false,
+
+                message: "Passkey verification failed"
+
+            });
+
+        }
+
+        if (
+            !verification.verified ||
+            !verification.registrationInfo
+        ) {
+
+            return res.status(400).json({
+
+                success: false,
+
+                message: "Registration not verified"
+
+            });
+
+        }
+
+        const {
+            credential,
+            credentialDeviceType,
+            credentialBackedUp
+        } = verification.registrationInfo;
+
+        // =========================
+        // 5. Database Transaction
+        // =========================
+
+        let userId;
+        let passkeyId;
+
+        db.exec("BEGIN IMMEDIATE");
+
+        try {
+
+            const user = db.prepare(`
+                SELECT id, webauthn_user_id
+                FROM users
+                WHERE username = ?
+            `).get(pendingUser.username);
+
+            // 등록 챌린지 발급 당시 사용자 정보와 비교
+
+            if (
+                (user?.id ?? null) !== pendingUser.id ||
+                (
+                    user &&
+                    user.webauthn_user_id !==
+                        pendingUser.webauthnUserId
+                )
+            ) {
+
+                throw Object.assign(
+                    new Error("Registration user changed"),
+                    { status: 409 }
+                );
+
+            }
+
+            // 자기소개 페이지: 단일 소유자 등록 정책
+
+            const owner = db.prepare(`
+                SELECT id
+                FROM users
+                ORDER BY id
+                LIMIT 1
+            `).get();
+
+            if (owner && owner.id !== user?.id) {
+
+                throw Object.assign(
+                    new Error("Registration not allowed"),
+                    { status: 403 }
+                );
+
+            }
+
+            const existingPasskey = db.prepare(`
+                SELECT id
+                FROM passkeys
+                LIMIT 1
+            `).get();
+
+            if (existingPasskey) {
+
+                if (!user || req.session.userId !== user.id) {
+
+                    throw Object.assign(
+                        new Error("Authentication required"),
+                        { status: 403 }
+                    );
+
+                }
+
+            } else {
+
+                // 최초 등록은 로컬 개발 환경에서만 허용
+
+                const isLocal = [
+                    "127.0.0.1",
+                    "::1",
+                    "::ffff:127.0.0.1"
+                ].includes(req.socket.remoteAddress);
+
+                if (
+                    process.env.NODE_ENV !== "development" ||
+                    !isLocal
+                ) {
+
+                    throw Object.assign(
+                        new Error("Initial enrollment denied"),
+                        { status: 403 }
+                    );
+
+                }
+
+            }
+
+            // 신규 사용자 등록
+
+            if (!user) {
+
+                const result = db.prepare(`
+                    INSERT INTO users (
+                        username,
+                        webauthn_user_id
+                    )
+                    VALUES (?, ?)
+                `).run(
+
+                    pendingUser.username,
+
+                    pendingUser.webauthnUserId
+
+                );
+
+                userId = Number(result.lastInsertRowid);
+
+            } else {
+
+                userId = user.id;
+
+            }
+
+            // Credential ID 중복 확인
+
+            const duplicate = db.prepare(`
+                SELECT id
+                FROM passkeys
+                WHERE credential_id = ?
+            `).get(credential.id);
+
+            if (duplicate) {
+
+                throw Object.assign(
+                    new Error("Passkey already registered"),
+                    { status: 409 }
+                );
+
+            }
+
+            // 패스키 저장
+
+            const result = db.prepare(`
+                INSERT INTO passkeys (
+                    user_id,
+                    credential_id,
+                    public_key,
+                    counter,
+                    device_name,
+                    transports,
+                    device_type,
+                    backed_up
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            `).run(
+
+                userId,
+
+                credential.id,
+
+                Buffer.from(credential.publicKey),
+
+                credential.counter,
+
+                deviceName.trim(),
+
+                JSON.stringify(
+                    credential.transports || []
+                ),
+
+                credentialDeviceType,
+
+                credentialBackedUp ? 1 : 0
+
+            );
+
+            passkeyId = Number(result.lastInsertRowid);
+
+            db.exec("COMMIT");
+
+        } catch (error) {
+
+            db.exec("ROLLBACK");
+
+            throw error;
+
+        }
+
+        // =========================
+        // 6. Session Initialization
+        // =========================
+
+        await new Promise((resolve, reject) => {
+
+            req.session.regenerate(error => {
+                if (error) reject(error);
+                else resolve();
+            });
+
+        });
+
+        req.session.userId = userId;
+
+        await new Promise((resolve, reject) => {
+
+            req.session.save(error => {
+                if (error) reject(error);
+                else resolve();
+            });
+
+        });
+
+        // =========================
+        // 7. Success Response
+        // =========================
+
+        res.set("Cache-Control", "no-store");
+
+        return res.status(201).json({
+
+            success: true,
+
+            verified: true,
+
+            message: "Passkey registered successfully",
+
+            passkeyId
+
+        });
+
+    } catch (error) {
+
+        console.error(error);
+
+        return res.status(error.status || 500).json({
+
+            success: false,
+
+            message: error.status
+                ? error.message
+                : "Passkey registration failed"
+
+        });
+
+    }
+
+});
 module.exports = router;
