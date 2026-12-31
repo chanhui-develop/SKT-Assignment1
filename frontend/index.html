@@ -738,7 +738,55 @@
 
 </section>
 
+<!-- ========================= -->
+<!-- Passkey Registration -->
+<!-- ========================= -->
 
+<div id="passkey-registration">
+
+    <h3>패스키 등록</h3>
+
+    <form id="passkey-register-form">
+
+        <label for="passkey-username">
+            사용자 이름
+        </label>
+
+        <input
+            type="text"
+            id="passkey-username"
+            placeholder="사용자 이름"
+            maxlength="64"
+            required
+        >
+
+        <label for="passkey-device-name">
+            기기 이름
+        </label>
+
+        <input
+            type="text"
+            id="passkey-device-name"
+            placeholder="예: 내 노트북"
+            maxlength="64"
+        >
+
+        <button
+            type="submit"
+            id="passkey-register-button"
+        >
+            패스키 등록
+        </button>
+
+    </form>
+
+    <p
+        id="passkey-register-status"
+        role="status"
+        aria-live="polite"
+    ></p>
+
+</div>
 <!-- ========================= -->
 <!-- Footer -->
 <!-- ========================= -->
@@ -771,6 +819,8 @@
 
 <script src="script.js"></script>
 <script src="js/private.js"></script>
+<script src="/vendor/simplewebauthn-browser.js"></script>
+<script src="./js/passkey.js"></script>
 </body>
 
 </html>

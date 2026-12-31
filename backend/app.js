@@ -50,6 +50,16 @@ app.use("/api/passkeys", passkeyRoutes);
 // =========================
 // Static Files
 // =========================
+app.get("/vendor/simplewebauthn-browser.js", (req, res) => {
+
+    res.sendFile(
+        path.join(
+            __dirname,
+            "../node_modules/@simplewebauthn/browser/dist/bundle/index.umd.min.js"
+        )
+    );
+
+});
 
 const frontendPath = path.join(
     __dirname,
