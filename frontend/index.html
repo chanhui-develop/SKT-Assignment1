@@ -787,6 +787,60 @@
     ></p>
 
 </div>
+
+<!-- ========================= -->
+<!-- Passkey Authentication -->
+<!-- ========================= -->
+
+<div id="passkey-authentication">
+
+    <h3>패스키 로그인</h3>
+
+    <p
+        id="passkey-session-status"
+        role="status"
+    >
+        로그인 상태 확인 중...
+    </p>
+
+    <form id="passkey-login-form">
+
+        <label for="passkey-login-username">
+            사용자 이름
+        </label>
+
+        <input
+            type="text"
+            id="passkey-login-username"
+            placeholder="사용자 이름"
+            maxlength="64"
+            required
+        >
+
+        <button
+            type="submit"
+            id="passkey-login-button"
+        >
+            패스키 로그인
+        </button>
+
+    </form>
+
+    <button
+        type="button"
+        id="passkey-logout-button"
+        hidden
+    >
+        로그아웃
+    </button>
+
+    <p
+        id="passkey-auth-status"
+        role="status"
+        aria-live="polite"
+    ></p>
+
+</div>
 <!-- ========================= -->
 <!-- Footer -->
 <!-- ========================= -->

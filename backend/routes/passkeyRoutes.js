@@ -961,7 +961,35 @@ router.post("/login/verify", async (req, res) => {
             });
 
         }
+        // =========================
+        // Session Initialization
+        // =========================
 
+        await new Promise((resolve, reject) => {
+
+            req.session.regenerate(error => {
+
+                if (error) reject(error);
+
+                else resolve();
+
+            });
+
+        });
+
+        req.session.userId = userId;
+
+        await new Promise((resolve, reject) => {
+
+            req.session.save(error => {
+
+                if (error) reject(error);
+
+                else resolve();
+
+            });
+
+        });
         // =========================
         // 7. Success Response
         // =========================
@@ -991,6 +1019,144 @@ router.post("/login/verify", async (req, res) => {
         });
 
     }
+
+});
+/**
+ * GET /api/passkeys/session
+ * 현재 로그인 상태 확인
+ */
+router.get("/session", (req, res) => {
+
+    try {
+
+        res.set("Cache-Control", "no-store");
+
+        const userId = req.session.userId;
+
+        if (!userId) {
+
+            return res.status(401).json({
+
+                success: false,
+
+                authenticated: false,
+
+                message: "Authentication required"
+
+            });
+
+        }
+
+        const user = db.prepare(`
+            SELECT id, username
+            FROM users
+            WHERE id = ?
+        `).get(userId);
+
+        if (!user) {
+
+            return res.status(401).json({
+
+                success: false,
+
+                authenticated: false,
+
+                message: "Authentication required"
+
+            });
+
+        }
+
+        return res.status(200).json({
+
+            success: true,
+
+            authenticated: true,
+
+            user: {
+
+                id: user.id,
+
+                username: user.username
+
+            }
+
+        });
+
+    } catch (error) {
+
+        console.error(error);
+
+        return res.status(500).json({
+
+            success: false,
+
+            message: "Session check failed"
+
+        });
+
+    }
+
+});
+/**
+ * POST /api/passkeys/logout
+ * 로그인 세션 삭제
+ */
+router.post("/logout", (req, res) => {
+
+    res.set("Cache-Control", "no-store");
+
+    const cookieOptions = {
+
+        path: req.session.cookie.path || "/",
+
+        httpOnly: req.session.cookie.httpOnly,
+
+        sameSite: req.session.cookie.sameSite,
+
+        secure: req.session.cookie.secure
+
+    };
+
+    if (req.session.cookie.domain) {
+
+        cookieOptions.domain =
+            req.session.cookie.domain;
+
+    }
+
+    req.session.destroy(error => {
+
+        if (error) {
+
+            console.error(error);
+
+            return res.status(500).json({
+
+                success: false,
+
+                message: "Logout failed"
+
+            });
+
+        }
+
+        res.clearCookie(
+            "asgmt8.sid",
+            cookieOptions
+        );
+
+        return res.status(200).json({
+
+            success: true,
+
+            authenticated: false,
+
+            message: "Logout successful"
+
+        });
+
+    });
 
 });
 module.exports = router;
