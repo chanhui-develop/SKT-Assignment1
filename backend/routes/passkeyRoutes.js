@@ -3,7 +3,9 @@ const { randomBytes } = require("node:crypto");
 
 const {
     generateRegistrationOptions,
-    verifyRegistrationResponse
+    verifyRegistrationResponse,
+    generateAuthenticationOptions,
+    verifyAuthenticationResponse
 } = require("@simplewebauthn/server");
 
 const db = require("../config/database");
@@ -536,6 +538,455 @@ router.post("/register/verify", async (req, res) => {
             message: error.status
                 ? error.message
                 : "Passkey registration failed"
+
+        });
+
+    }
+
+});
+/**
+ * POST /api/passkeys/login/options
+ * 패스키 인증용 챌린지 발급
+ */
+router.post("/login/options", async (req, res) => {
+
+    try {
+
+        // =========================
+        // 1. Username Validation
+        // =========================
+
+        const username =
+            typeof req.body?.username === "string"
+                ? req.body.username.trim()
+                : "";
+
+        if (!username || username.length > 64) {
+
+            return res.status(400).json({
+
+                success: false,
+
+                message: "Invalid username"
+
+            });
+
+        }
+
+        // =========================
+        // 2. Find User
+        // =========================
+
+        const user = db.prepare(`
+            SELECT id, username
+            FROM users
+            WHERE username = ?
+        `).get(username);
+
+        if (!user) {
+
+            return res.status(401).json({
+
+                success: false,
+
+                message: "No eligible passkey"
+
+            });
+
+        }
+
+        // =========================
+        // 3. Find Registered Passkeys
+        // =========================
+
+        const passkeys = db.prepare(`
+            SELECT
+                credential_id,
+                transports
+            FROM passkeys
+            WHERE user_id = ?
+        `).all(user.id);
+
+        if (passkeys.length === 0) {
+
+            return res.status(401).json({
+
+                success: false,
+
+                message: "No eligible passkey"
+
+            });
+
+        }
+
+        // =========================
+        // 4. Authentication Options
+        // =========================
+
+        const options =
+            await generateAuthenticationOptions({
+
+                rpID,
+
+                timeout: challengeTimeout,
+
+                allowCredentials: passkeys.map(
+                    passkey => ({
+
+                        id: passkey.credential_id,
+
+                        transports: JSON.parse(
+                            passkey.transports || "[]"
+                        )
+
+                    })
+                ),
+
+                userVerification: "required"
+
+            });
+
+        // =========================
+        // 5. Save Challenge
+        // =========================
+
+        req.session.authenticationChallenge =
+            options.challenge;
+
+        req.session.authenticationExpiresAt =
+            Date.now() + challengeTimeout;
+
+        req.session.authenticationUserId =
+            user.id;
+
+        // =========================
+        // 6. Save Session
+        // =========================
+
+        await new Promise((resolve, reject) => {
+
+            req.session.save(error => {
+
+                if (error) reject(error);
+
+                else resolve();
+
+            });
+
+        });
+
+        // =========================
+        // 7. Success Response
+        // =========================
+
+        res.set("Cache-Control", "no-store");
+
+        return res.status(200).json(options);
+
+    } catch (error) {
+
+        console.error(error);
+
+        return res.status(500).json({
+
+            success: false,
+
+            message: "Authentication options failed"
+
+        });
+
+    }
+
+});
+/**
+ * POST /api/passkeys/login/verify
+ * 패스키 인증 응답 검증
+ */
+router.post("/login/verify", async (req, res) => {
+
+    try {
+
+        // =========================
+        // 1. Session Data
+        // =========================
+
+        const expectedChallenge =
+            req.session.authenticationChallenge;
+
+        const expiresAt =
+            req.session.authenticationExpiresAt;
+
+        const userId =
+            req.session.authenticationUserId;
+
+        if (
+            !expectedChallenge ||
+            !userId ||
+            !Number.isFinite(expiresAt)
+        ) {
+
+            return res.status(400).json({
+
+                success: false,
+
+                message: "Authentication challenge not found"
+
+            });
+
+        }
+
+        // =========================
+        // 2. Challenge Validation
+        // =========================
+
+        delete req.session.authenticationChallenge;
+        delete req.session.authenticationExpiresAt;
+        delete req.session.authenticationUserId;
+
+        if (
+            Date.now() >= expiresAt ||
+            consumedChallenges.has(expectedChallenge)
+        ) {
+
+            return res.status(400).json({
+
+                success: false,
+
+                message: "Challenge expired or already used"
+
+            });
+
+        }
+
+        consumedChallenges.add(expectedChallenge);
+
+        setTimeout(() => {
+
+            consumedChallenges.delete(expectedChallenge);
+
+        }, expiresAt - Date.now()).unref();
+
+        await new Promise((resolve, reject) => {
+
+            req.session.save(error => {
+
+                if (error) reject(error);
+
+                else resolve();
+
+            });
+
+        });
+
+        // =========================
+        // 3. Authentication Response
+        // =========================
+
+        const {
+            credential: authenticationResponse
+        } = req.body || {};
+
+        if (
+            !authenticationResponse ||
+            typeof authenticationResponse.id !== "string" ||
+            !authenticationResponse.id
+        ) {
+
+            return res.status(400).json({
+
+                success: false,
+
+                message: "Invalid authentication response"
+
+            });
+
+        }
+
+        // =========================
+        // 4. Find Registered Passkey
+        // =========================
+
+        const passkey = db.prepare(`
+            SELECT
+                p.id,
+                p.user_id,
+                p.credential_id,
+                p.public_key,
+                p.counter,
+                p.transports,
+                u.webauthn_user_id
+            FROM passkeys p
+            JOIN users u ON u.id = p.user_id
+            WHERE p.credential_id = ?
+              AND p.user_id = ?
+        `).get(
+
+            authenticationResponse.id,
+
+            userId
+
+        );
+
+        if (!passkey) {
+
+            return res.status(401).json({
+
+                success: false,
+
+                message: "Authentication failed"
+
+            });
+
+        }
+
+        // User Handle 검증
+
+        const userHandle =
+            authenticationResponse.response?.userHandle;
+
+        if (
+            userHandle != null &&
+            userHandle !== passkey.webauthn_user_id
+        ) {
+
+            return res.status(401).json({
+
+                success: false,
+
+                message: "Authentication failed"
+
+            });
+
+        }
+
+        // =========================
+        // 5. WebAuthn Verification
+        // =========================
+
+        let verification;
+
+        try {
+
+            verification =
+                await verifyAuthenticationResponse({
+
+                    response: authenticationResponse,
+
+                    expectedChallenge,
+
+                    expectedOrigin: origin,
+
+                    expectedRPID: rpID,
+
+                    requireUserVerification: true,
+
+                    credential: {
+
+                        id: passkey.credential_id,
+
+                        publicKey: new Uint8Array(
+                            passkey.public_key
+                        ),
+
+                        counter: passkey.counter,
+
+                        transports: JSON.parse(
+                            passkey.transports || "[]"
+                        )
+
+                    }
+
+                });
+
+        } catch (error) {
+
+            console.error(error);
+
+            return res.status(401).json({
+
+                success: false,
+
+                message: "Authentication failed"
+
+            });
+
+        }
+
+        if (!verification.verified) {
+
+            return res.status(401).json({
+
+                success: false,
+
+                message: "Authentication failed"
+
+            });
+
+        }
+
+        // =========================
+        // 6. Update Counter
+        // =========================
+
+        const {
+            newCounter
+        } = verification.authenticationInfo;
+
+        const result = db.prepare(`
+            UPDATE passkeys
+            SET counter = ?
+            WHERE id = ?
+              AND user_id = ?
+              AND counter = ?
+        `).run(
+
+            newCounter,
+
+            passkey.id,
+
+            userId,
+
+            passkey.counter
+
+        );
+
+        if (Number(result.changes) !== 1) {
+
+            return res.status(409).json({
+
+                success: false,
+
+                message: "Credential state changed"
+
+            });
+
+        }
+
+        // =========================
+        // 7. Success Response
+        // =========================
+
+        res.set("Cache-Control", "no-store");
+
+        return res.status(200).json({
+
+            success: true,
+
+            verified: true,
+
+            message: "Authentication successful"
+
+        });
+
+    } catch (error) {
+
+        console.error(error);
+
+        return res.status(500).json({
+
+            success: false,
+
+            message: "Authentication verification failed"
 
         });
 
