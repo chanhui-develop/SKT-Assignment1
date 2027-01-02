@@ -243,6 +243,21 @@ function renderSession(user) {
 
     }
 
+    // 패스키 관리 UI 연동
+
+    syncPasskeyManagement(user);
+    document.dispatchEvent(
+        new CustomEvent("passkey:session-changed", {
+
+            detail: {
+
+                authenticated: Boolean(user)
+
+            }
+
+        })
+    );
+
 }
 
 
@@ -460,7 +475,263 @@ async function logoutPasskey() {
 
 }
 
+// =========================
+// Passkey Management Elements
+// =========================
 
+const managementPanel = document.getElementById(
+    "passkey-management"
+);
+
+const passkeyList = document.getElementById(
+    "passkey-list"
+);
+
+const managementStatus = document.getElementById(
+    "passkey-management-status"
+);
+
+let listRequestId = 0;
+let managementBusy = false;
+
+
+// =========================
+// Render Passkey List
+// =========================
+
+function renderPasskeyList(passkeys) {
+
+    passkeyList.replaceChildren();
+
+    passkeys.forEach(passkey => {
+
+        const item = document.createElement("li");
+
+        const name = document.createElement("strong");
+
+        name.textContent = passkey.device_name;
+
+        const detail = document.createElement("p");
+
+        detail.textContent =
+            `등록일: ${passkey.created_at}`;
+
+        const deleteButton =
+            document.createElement("button");
+
+        deleteButton.type = "button";
+
+        deleteButton.textContent = "삭제";
+
+        // 마지막 패스키 삭제 버튼 비활성화
+
+        deleteButton.disabled =
+            passkeys.length <= 1;
+
+        deleteButton.addEventListener(
+            "click",
+            () => deletePasskey(passkey)
+        );
+
+        item.append(
+            name,
+            detail,
+            deleteButton
+        );
+
+        passkeyList.appendChild(item);
+
+    });
+
+    managementStatus.textContent =
+        passkeys.length === 1
+            ? "마지막 패스키는 삭제할 수 없습니다."
+            : `등록된 패스키: ${passkeys.length}개`;
+
+}
+
+
+// =========================
+// Load Passkeys
+// =========================
+
+async function loadPasskeys() {
+
+    const requestId = ++listRequestId;
+
+    try {
+
+        const response = await fetch(
+            "/api/passkeys",
+            {
+                method: "GET",
+                credentials: "same-origin",
+                cache: "no-store"
+            }
+        );
+
+        const result = await response.json();
+
+        if (
+            requestId !== listRequestId ||
+            managementPanel.hidden
+        ) {
+
+            return;
+
+        }
+
+        if (response.status === 401) {
+
+            renderSession(null);
+
+            return;
+
+        }
+
+        if (!response.ok || !Array.isArray(result.data)) {
+
+            throw new Error(
+                result.message || "Passkey list failed"
+            );
+
+        }
+
+        renderPasskeyList(result.data);
+
+    } catch (error) {
+
+        console.error(error);
+
+        if (requestId === listRequestId) {
+
+            managementStatus.textContent =
+                `조회 실패: ${error.message}`;
+
+        }
+
+    }
+
+}
+
+
+// =========================
+// Delete Passkey
+// =========================
+
+async function deletePasskey(passkey) {
+
+    if (managementBusy || registerButton.disabled) {
+
+        return;
+
+    }
+
+    const confirmed = window.confirm(
+        `${passkey.device_name} 패스키를 삭제하시겠습니까?`
+    );
+
+    if (!confirmed) return;
+
+    managementBusy = true;
+
+    registerButton.disabled = true;
+    logoutButton.disabled = true;
+
+    passkeyList.querySelectorAll("button")
+        .forEach(button => {
+
+            button.disabled = true;
+
+        });
+
+    let message = "";
+
+    try {
+
+        const response = await fetch(
+            `/api/passkeys/${passkey.id}`,
+            {
+                method: "DELETE",
+                credentials: "same-origin"
+            }
+        );
+
+        const result = await response.json();
+
+        if (response.status === 401) {
+
+            renderSession(null);
+
+            return;
+
+        }
+
+        if (!response.ok) {
+
+            throw new Error(
+                result.message || "Passkey deletion failed"
+            );
+
+        }
+
+        message =
+            `${passkey.device_name} 패스키가 삭제되었습니다.`;
+
+    } catch (error) {
+
+        console.error(error);
+
+        message =
+            `삭제 실패: ${error.message}`;
+
+    } finally {
+
+        managementBusy = false;
+
+        registerButton.disabled = false;
+        logoutButton.disabled = false;
+
+        if (!managementPanel.hidden) {
+
+            await loadPasskeys();
+
+            if (!managementPanel.hidden && message) {
+
+                managementStatus.textContent = message;
+
+            }
+
+        }
+
+    }
+
+}
+
+
+// =========================
+// Sync Management with Session
+// =========================
+
+function syncPasskeyManagement(user) {
+
+    managementPanel.hidden = !user;
+
+    if (user) {
+
+        loadPasskeys();
+
+    } else {
+
+        listRequestId++;
+
+        passkeyList.replaceChildren();
+
+        managementStatus.textContent = "";
+
+    }
+
+}
 // =========================
 // Authentication Events
 // =========================

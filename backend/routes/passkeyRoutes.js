@@ -19,6 +19,18 @@ const {
 
 const router = express.Router();
 const consumedChallenges = new Set();
+function canRegisterNewAccount(req) {
+
+    const isLocal = [
+        "127.0.0.1",
+        "::1",
+        "::ffff:127.0.0.1"
+    ].includes(req.socket.remoteAddress);
+
+    return process.env.NODE_ENV === "development" &&
+        isLocal;
+
+}
 /**
  * POST /api/passkeys/register/options
  * 패스키 등록용 챌린지 발급
@@ -58,14 +70,32 @@ router.post("/register/options", async (req, res) => {
             : [];
 
         // 기존 계정의 추가 패스키 등록 권한 확인
+        if (user && req.session.userId !== user.id) {
+
+            return res.status(403).json({
+
+                success: false,
+
+                message: "Authentication required"
+
+            });
+
+        }
+
         if (
-            passkeys.length > 0 &&
-            req.session.userId !== user.id
+            !user &&
+            (
+                req.session.userId ||
+                !canRegisterNewAccount(req)
+            )
         ) {
 
             return res.status(403).json({
+
                 success: false,
-                message: "Authentication required"
+
+                message: "New account registration denied"
+
             });
 
         }
@@ -335,59 +365,41 @@ router.post("/register/verify", async (req, res) => {
 
             }
 
-            // 자기소개 페이지: 단일 소유자 등록 정책
+            // =========================
+            // Registration Authorization
+            // =========================
 
-            const owner = db.prepare(`
-                SELECT id
-                FROM users
-                ORDER BY id
-                LIMIT 1
-            `).get();
+            if (user) {
 
-            if (owner && owner.id !== user?.id) {
+                // 기존 사용자의 패스키 추가 권한 검증
 
-                throw Object.assign(
-                    new Error("Registration not allowed"),
-                    { status: 403 }
-                );
-
-            }
-
-            const existingPasskey = db.prepare(`
-                SELECT id
-                FROM passkeys
-                LIMIT 1
-            `).get();
-
-            if (existingPasskey) {
-
-                if (!user || req.session.userId !== user.id) {
+                if (req.session.userId !== user.id) {
 
                     throw Object.assign(
+
                         new Error("Authentication required"),
+
                         { status: 403 }
+
                     );
 
                 }
 
             } else {
 
-                // 최초 등록은 로컬 개발 환경에서만 허용
-
-                const isLocal = [
-                    "127.0.0.1",
-                    "::1",
-                    "::ffff:127.0.0.1"
-                ].includes(req.socket.remoteAddress);
+                // 신규 사용자 최초 등록 권한 검증
 
                 if (
-                    process.env.NODE_ENV !== "development" ||
-                    !isLocal
+                    req.session.userId ||
+                    !canRegisterNewAccount(req)
                 ) {
 
                     throw Object.assign(
-                        new Error("Initial enrollment denied"),
+
+                        new Error("New account registration denied"),
+
                         { status: 403 }
+
                     );
 
                 }
@@ -633,11 +645,7 @@ router.post("/login/options", async (req, res) => {
                 allowCredentials: passkeys.map(
                     passkey => ({
 
-                        id: passkey.credential_id,
-
-                        transports: JSON.parse(
-                            passkey.transports || "[]"
-                        )
+                        id: passkey.credential_id
 
                     })
                 ),
@@ -1157,6 +1165,243 @@ router.post("/logout", (req, res) => {
         });
 
     });
+
+});
+/**
+ * GET /api/passkeys
+ * 로그인한 사용자의 패스키 목록 조회
+ */
+router.get("/", (req, res) => {
+
+    try {
+
+        res.set("Cache-Control", "no-store");
+
+        // =========================
+        // 1. Authentication
+        // =========================
+
+        const userId = req.session.userId;
+
+        if (!userId) {
+
+            return res.status(401).json({
+
+                success: false,
+
+                message: "Authentication required"
+
+            });
+
+        }
+
+        // =========================
+        // 2. Find Passkeys
+        // =========================
+
+        const passkeys = db.prepare(`
+            SELECT
+                id,
+                device_name,
+                device_type,
+                backed_up,
+                counter,
+                created_at
+            FROM passkeys
+            WHERE user_id = ?
+            ORDER BY created_at DESC, id DESC
+        `).all(userId);
+
+        // =========================
+        // 3. Success Response
+        // =========================
+
+        return res.status(200).json({
+
+            success: true,
+
+            count: passkeys.length,
+
+            data: passkeys
+
+        });
+
+    } catch (error) {
+
+        console.error(error);
+
+        return res.status(500).json({
+
+            success: false,
+
+            message: "Failed to retrieve passkeys"
+
+        });
+
+    }
+
+});
+/**
+ * DELETE /api/passkeys/:id
+ * 등록된 패스키 삭제
+ */
+router.delete("/:id", (req, res) => {
+
+    try {
+
+        res.set("Cache-Control", "no-store");
+
+        // =========================
+        // 1. Authentication
+        // =========================
+
+        const userId = req.session.userId;
+
+        if (!userId) {
+
+            return res.status(401).json({
+
+                success: false,
+
+                message: "Authentication required"
+
+            });
+
+        }
+
+        // =========================
+        // 2. ID Validation
+        // =========================
+
+        const passkeyId = Number(req.params.id);
+
+        if (
+            !/^[1-9]\d*$/.test(req.params.id) ||
+            !Number.isSafeInteger(passkeyId)
+        ) {
+
+            return res.status(400).json({
+
+                success: false,
+
+                message: "Invalid passkey ID"
+
+            });
+
+        }
+
+        // =========================
+        // 3. Database Transaction
+        // =========================
+
+        db.exec("BEGIN IMMEDIATE");
+
+        try {
+
+            // 패스키 존재 여부 및 소유권 검증
+
+            const passkey = db.prepare(`
+                SELECT id
+                FROM passkeys
+                WHERE id = ?
+                  AND user_id = ?
+            `).get(
+
+                passkeyId,
+
+                userId
+
+            );
+
+            if (!passkey) {
+
+                throw Object.assign(
+                    new Error("Passkey not found"),
+                    { status: 404 }
+                );
+
+            }
+
+            // =========================
+            // 4. Last Passkey Protection
+            // =========================
+
+            const { count } = db.prepare(`
+                SELECT COUNT(*) AS count
+                FROM passkeys
+                WHERE user_id = ?
+            `).get(userId);
+
+            if (count <= 1) {
+
+                throw Object.assign(
+                    new Error("Cannot delete the last passkey"),
+                    { status: 409 }
+                );
+
+            }
+
+            // =========================
+            // 5. Delete Passkey
+            // =========================
+
+            const result = db.prepare(`
+                DELETE FROM passkeys
+                WHERE id = ?
+                  AND user_id = ?
+            `).run(
+
+                passkeyId,
+
+                userId
+
+            );
+
+            if (Number(result.changes) !== 1) {
+
+                throw new Error("Passkey deletion failed");
+
+            }
+
+            db.exec("COMMIT");
+
+        } catch (error) {
+
+            db.exec("ROLLBACK");
+
+            throw error;
+
+        }
+
+        // =========================
+        // 6. Success Response
+        // =========================
+
+        return res.status(200).json({
+
+            success: true,
+
+            message: "Passkey deleted successfully",
+
+            deletedId: passkeyId
+
+        });
+
+    } catch (error) {
+
+        console.error(error);
+
+        return res.status(error.status || 500).json({
+
+            success: false,
+
+            message: error.status
+                ? error.message
+                : "Passkey deletion failed"
+
+        });
+
+    }
 
 });
 module.exports = router;
