@@ -2,6 +2,11 @@ require("dotenv").config();
 
 const db = require("../config/database");
 
+// =========================
+// 가상 비공개 자료
+// 실제 개인정보가 아닌 과제 검증용 데이터
+// =========================
+
 const fixtures = [
 
     {
@@ -17,13 +22,18 @@ const fixtures = [
             {
                 title: "DEMO-A-02 비공개 학습 기록",
                 content: "사용자 A의 가상 학습 기록입니다."
+            },
+
+            {
+                title: "DEMO-A-03 비공개 진로 계획",
+                content: "사용자 A의 가상 진로 및 취업 준비 계획입니다."
             }
 
         ]
     },
 
     {
-        username: "demo-user-b",
+        username: "demo-user-b-recovery",
 
         documents: [
 
@@ -35,12 +45,21 @@ const fixtures = [
             {
                 title: "DEMO-B-02 비공개 회고 기록",
                 content: "사용자 B의 가상 회고 기록입니다."
+            },
+
+            {
+                title: "DEMO-B-03 비공개 연구 메모",
+                content: "사용자 B의 가상 연구 프로젝트 메모입니다."
             }
 
         ]
     }
 
 ];
+
+// =========================
+// Database Transaction
+// =========================
 
 db.exec("BEGIN IMMEDIATE");
 
